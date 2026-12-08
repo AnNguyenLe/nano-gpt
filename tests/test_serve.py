@@ -358,3 +358,26 @@ def test_concurrent_requests_all_succeed_and_match_their_sequential_results(serv
         t.join(timeout=60)
     assert not errors and results == sequential
     assert not state.lock.locked()  # the generation lock is always released
+
+
+def test_build_state_supports_data_dir_and_checkpoint_stem_auto_resolution(tmp_path, monkeypatch):
+    from nanogpt import checkpoint
+    from nanogpt.config import tiny_config
+
+    fake_data = tmp_path / "data"
+    stem_dir = fake_data / "bard"
+    stem_dir.mkdir(parents=True)
+    (stem_dir / "corpus.txt").write_text("abcdabcd" * 5, encoding="utf-8")
+    monkeypatch.setattr(serve, "DATA_DIR", fake_data)
+
+    cfg = tiny_config(4)
+    m = GPT(cfg)
+    p = m.init_params(make_rng(0))
+    ckpt_path = tmp_path / "bard.ckpt"
+    checkpoint.save(ckpt_path, m, p)
+
+    state_auto = serve.build_state(str(ckpt_path))
+    state_explicit = serve.build_state(str(ckpt_path), data_dir=stem_dir)
+    assert state_auto.model.cfg.V == 4 and state_auto.corpus_source == "bundled"
+    assert state_explicit.model.cfg.V == 4 and state_explicit.corpus_source == "bundled"
+    assert serve.default_max_new(ModelConfig(V=65, T=128)) == 80

@@ -34,7 +34,7 @@ from nanogpt import checkpoint, sampling
 from nanogpt.config import DEFAULT_SEED, INT_DTYPE, ModelConfig, make_rng
 from nanogpt.kv_cache import KVCache
 from nanogpt.model import GPT
-from nanogpt.tokenizer import load_corpus_and_tokenizer
+from nanogpt.tokenizer import DATA_DIR, load_corpus_and_tokenizer
 
 ROOT = Path(__file__).resolve().parent
 INDEX_HTML = ROOT / "web" / "index.html"
@@ -58,8 +58,9 @@ def sanitize_prompt(text: str, stoi: dict):
 
 
 def default_max_new(cfg: ModelConfig) -> int:
-    """40 characters, but never more than the context allows (T - 1) so a short-context model works."""
-    return min(40, cfg.T - 1)
+    """40 characters for T<=64 (capped at T-1), scaling to 5/8 of context for larger T."""
+    target = 40 if cfg.T <= 64 else (cfg.T * 5) // 8
+    return min(target, cfg.T - 1)
 
 
 def parse_request(body: dict, cfg: ModelConfig, stoi: dict) -> dict:
@@ -142,12 +143,13 @@ def stream_completion(model, params, tok, prompt, max_new, rng, *, temperature=0
 class ChatState:
     """Everything the handler needs; built once, shared read-only (plus one compute lock)."""
 
-    def __init__(self, model, params, tok, *, source: str, trained: bool):
+    def __init__(self, model, params, tok, *, source: str, trained: bool, corpus_source: str = "synthetic"):
         self.model = model
         self.params = params
         self.tok = tok
         self.source = source
         self.trained = trained
+        self.corpus_source = corpus_source
         self.lock = threading.Lock()  # one generation at a time: NumPy is CPU-bound anyway
 
     def info(self) -> dict:
@@ -155,6 +157,7 @@ class ChatState:
         return {
             "source": self.source,
             "trained": self.trained,
+            "corpus_source": self.corpus_source,
             "context_length": c.T,
             "vocab_size": c.V,
             "vocab": "".join(self.tok.itos),
@@ -270,8 +273,24 @@ def make_handler(state: ChatState, allowed_hosts=None):
     return Handler
 
 
-def build_state(checkpoint_path: str | None, *, random_init_seed: int = DEFAULT_SEED) -> ChatState:
-    _, tok = load_corpus_and_tokenizer()
+def _resolve_data_dir(data_dir_arg: str | Path | None, checkpoint_path: str | Path | None) -> Path:
+    if data_dir_arg is not None:
+        return Path(data_dir_arg)
+    if checkpoint_path:
+        candidate = DATA_DIR / Path(checkpoint_path).stem
+        if (candidate / "corpus.txt").exists():
+            return candidate
+    return DATA_DIR
+
+
+def build_state(
+    checkpoint_path: str | None,
+    *,
+    random_init_seed: int = DEFAULT_SEED,
+    data_dir: str | Path | None = None,
+) -> ChatState:
+    resolved_dir = _resolve_data_dir(data_dir, checkpoint_path)
+    corpus_info, tok = load_corpus_and_tokenizer(resolved_dir)
     if checkpoint_path and Path(checkpoint_path).exists():
         try:
             cfg, params, _ = checkpoint.load(checkpoint_path)
@@ -279,11 +298,13 @@ def build_state(checkpoint_path: str | None, *, random_init_seed: int = DEFAULT_
             raise SystemExit(f"cannot load checkpoint {str(checkpoint_path)!r}: {e}")
         if cfg.V != tok.vocab_size:
             raise SystemExit(f"checkpoint vocab {cfg.V} does not match the corpus tokenizer {tok.vocab_size}")
-        return ChatState(GPT(cfg), params, tok, source=str(checkpoint_path), trained=True)
+        return ChatState(GPT(cfg), params, tok, source=str(checkpoint_path), trained=True,
+                         corpus_source=corpus_info.source)
     cfg = ModelConfig(V=tok.vocab_size)
     model = GPT(cfg)
     return ChatState(model, model.init_params(make_rng(random_init_seed)), tok,
-                     source="random initialisation (untrained)", trained=False)
+                     source="random initialisation (untrained)", trained=False,
+                     corpus_source=corpus_info.source)
 
 
 def make_server(state: ChatState, host: str = "127.0.0.1", port: int = 8000) -> ThreadingHTTPServer:
@@ -294,11 +315,13 @@ def make_server(state: ChatState, host: str = "127.0.0.1", port: int = 8000) -> 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Local chat-style web UI for the NumPy nanoGPT.")
     ap.add_argument("--checkpoint", default="model.ckpt", help="checkpoint to load (default: model.ckpt)")
+    ap.add_argument("--data-dir", metavar="DIR", default=None,
+                    help="directory containing corpus.txt (default: data/, or data/<ckpt-stem>/ if present)")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8000)
     args = ap.parse_args(argv)
 
-    state = build_state(args.checkpoint)
+    state = build_state(args.checkpoint, data_dir=args.data_dir)
     server = make_server(state, args.host, args.port)
     c = state.model.cfg
     print(f"model: {state.source} | L={c.L} d={c.d} H={c.H} T={c.T} V={c.V}")

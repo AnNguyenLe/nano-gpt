@@ -238,3 +238,24 @@ def test_main_missing_or_corrupt_checkpoint_is_a_clean_error_not_a_traceback(tmp
             gen.main(["--checkpoint", str(path), "--tokens", "3"])
         assert e.value.code == 2, name
         assert "cannot load checkpoint" in capsys.readouterr().err, name
+
+
+def test_main_supports_data_dir_and_checkpoint_stem_auto_resolution(tmp_path, monkeypatch, capsys):
+    from nanogpt.config import tiny_config
+
+    fake_data = tmp_path / "data"
+    stem_dir = fake_data / "customstem"
+    stem_dir.mkdir(parents=True)
+    (stem_dir / "corpus.txt").write_text("xyzxyz" * 10, encoding="utf-8")
+    monkeypatch.setattr(gen, "DATA_DIR", fake_data)
+
+    cfg = tiny_config(3)
+    m = GPT(cfg)
+    p = m.init_params(make_rng(1))
+    ckpt_path = tmp_path / "customstem.ckpt"
+    checkpoint.save(ckpt_path, m, p)
+
+    assert gen.main(["--checkpoint", str(ckpt_path), "--prompt", "x", "--tokens", "2"]) == 0
+    assert gen.main(["--checkpoint", str(ckpt_path), "--data-dir", str(stem_dir), "--prompt", "y", "--tokens", "2"]) == 0
+    out = capsys.readouterr().out
+    assert len(out.splitlines()) == 2

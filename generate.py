@@ -13,6 +13,7 @@ read; nothing in the test suite treats the content of generated text as evidence
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 import numpy as np
 
@@ -20,7 +21,7 @@ from nanogpt import checkpoint, sampling
 from nanogpt.config import DEFAULT_SEED, INT_DTYPE, ModelConfig, make_rng
 from nanogpt.kv_cache import KVCache
 from nanogpt.model import GPT
-from nanogpt.tokenizer import load_corpus_and_tokenizer
+from nanogpt.tokenizer import DATA_DIR, load_corpus_and_tokenizer
 
 DEFAULT_TOKENS = 200
 
@@ -70,11 +71,23 @@ def generate(
     return out
 
 
+def _resolve_data_dir(data_dir_arg: str | Path | None, checkpoint_path: str | Path | None) -> Path:
+    if data_dir_arg is not None:
+        return Path(data_dir_arg)
+    if checkpoint_path:
+        candidate = DATA_DIR / Path(checkpoint_path).stem
+        if (candidate / "corpus.txt").exists():
+            return candidate
+    return DATA_DIR
+
+
 def _build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="Generate text with the NumPy nanoGPT (KV-cache).")
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("--checkpoint", metavar="PATH", help="load model weights from a checkpoint")
     src.add_argument("--random-init", action="store_true", help="use freshly initialised (untrained) weights")
+    ap.add_argument("--data-dir", metavar="DIR", default=None,
+                    help="directory containing corpus.txt (default: data/, or data/<ckpt-stem>/ if present)")
     ap.add_argument("--prompt", default="", help="prompt text (default: the first corpus character)")
     ap.add_argument("--tokens", type=int, default=DEFAULT_TOKENS)
     ap.add_argument("--temperature", type=float, default=1.0)
@@ -90,7 +103,7 @@ def main(argv=None) -> int:
     ap = _build_parser()
     args = ap.parse_args(argv)
 
-    info, tok = load_corpus_and_tokenizer()
+    info, tok = load_corpus_and_tokenizer(_resolve_data_dir(args.data_dir, args.checkpoint))
     V = tok.vocab_size
 
     if args.checkpoint:

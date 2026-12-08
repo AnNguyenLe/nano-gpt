@@ -72,7 +72,7 @@
     <div class="box" id="modelbox">loading model info...</div>
     <div class="box"><b>How this works.</b> This is a character-level language model, not an assistant. It
       <b>continues</b> your text. Its context is only <b id="ctx">64</b> characters, so your prompt is cut to the last
-      <i>(64 - max new)</i> characters. It only knows these characters:
+      <i>(<span id="ctx2">64</span> - max new)</i> characters. It only knows these characters:
       <div class="vocab" id="vocab"></div></div>
 
     <div style="margin-top:16px; display:flex; gap:8px">
@@ -106,6 +106,7 @@ bind('top_k', 'v_topk', v => (+v === 0 ? 'off' : v));
 async function loadInfo() {
   const r = await fetch('/api/info'); info = await r.json();
   $('ctx').textContent = info.context_length;
+  $('ctx2').textContent = info.context_length;
   $('max_new').max = info.context_length - 1;
   $('max_new').value = info.default_max_new; $('max_new').dispatchEvent(new Event('input'));
   $('top_k').max = info.vocab_size;
@@ -123,6 +124,14 @@ async function loadInfo() {
 function esc(s) { return s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function showEmpty() {
   if ($('chat').children.length) return;
+  const isShakespeare = info && ((info.source || '').toLowerCase().includes('shakespeare') || info.corpus_source === 'bundled');
+  if (isShakespeare) {
+    $('chat').innerHTML = '<div class="empty"><h2>Give it a line of verse or dramatic dialogue</h2>' +
+      '<p>This checkpoint was trained on Shakespeare\'s plays, so try poetic text continuations such as ' +
+      '<code>ROMEO:\\nO, </code>, <code>To be, or not to </code> or <code>JULIET:\\nSpeak to me of love.\\n\\nROMEO:\\n</code>.</p>' +
+      '<p>As a character-level language model, it continues the style and speakers of dramatic text rather than answering general Q&amp;A instructions.</p></div>';
+    return;
+  }
   $('chat').innerHTML = '<div class="empty"><h2>Give it the start of a sentence</h2>' +
     '<p>It was trained on a synthetic corpus of short, simple English-like sentences, so try something like ' +
     '<code>The rain </code>, <code>Remember </code> or <code>Good, from </code> and see how it continues.</p>' +

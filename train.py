@@ -33,6 +33,7 @@ import math
 import pstats
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 
@@ -48,7 +49,7 @@ from nanogpt.config import (
 from nanogpt.model import GPT
 from nanogpt.optim import AdamW
 from nanogpt.param_count import formula_from_config
-from nanogpt.tokenizer import load_corpus_and_tokenizer
+from nanogpt.tokenizer import DATA_DIR, load_corpus_and_tokenizer
 
 # ---------------------------------------------------------------------------
 # Module constants (SPRINT_4_PLAN.md section 3.5). These are `train.py`'s own
@@ -209,6 +210,8 @@ def _build_parser() -> argparse.ArgumentParser:
                     help="permit L/d/T outside the spec ranges (L 2-4, d 64-128, T 64-128)")
     ap.add_argument("--save", metavar="PATH", default=None,
                     help="after training, write a checkpoint (params + AdamW state) to PATH")
+    ap.add_argument("--data-dir", metavar="DIR", default=None,
+                    help="directory containing corpus.txt (default: data/)")
     ap.add_argument("--profile", type=int, default=0, metavar="N",
                     help="cProfile the first N steps and print the top 20 by cumtime")
     return ap
@@ -226,7 +229,8 @@ def main(argv=None) -> int:
                 ap.error(f"--{name}={val} is outside the spec range [{lo}, {hi}]; "
                          "pass --allow-out-of-range to override")
 
-    info, tok = load_corpus_and_tokenizer()
+    data_dir = DATA_DIR if args.data_dir is None else Path(args.data_dir)
+    info, tok = load_corpus_and_tokenizer(data_dir)
     ids = tok.encode(info.text)
     V = tok.vocab_size
     try:

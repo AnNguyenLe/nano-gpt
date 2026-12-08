@@ -459,3 +459,23 @@ def test_batch_rng_is_seed_plus_one_and_distinct_from_the_init_rng(real_ids, mon
     fresh_plus_one = make_rng(555 + 1).bit_generator.state["state"]["state"]
     fresh_same = make_rng(555).bit_generator.state["state"]["state"]
     assert drawn[0] == fresh_plus_one and drawn[0] != fresh_same
+
+
+def test_main_uses_custom_data_dir(tmp_path, capsys):
+    from nanogpt import checkpoint as ckpt
+
+    data_dir = tmp_path / "custom"
+    data_dir.mkdir()
+    (data_dir / "corpus.txt").write_text("abcdeabcde" * 10, encoding="utf-8")
+    save_path = tmp_path / "custom.ckpt"
+    rc = train_module.main([
+        "--data-dir", str(data_dir),
+        "--L", "2", "--d", "8", "--T", "4", "--H", "2", "--allow-out-of-range",
+        "--steps", "2", "--batch-size", "2", "--lr", "0.01", "--log-every", "1",
+        "--save", str(save_path),
+    ])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "source=bundled" in out and "V=5" in out
+    cfg, _, _ = ckpt.load(save_path)
+    assert cfg.V == 5
