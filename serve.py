@@ -40,6 +40,7 @@ ROOT = Path(__file__).resolve().parent
 INDEX_HTML = ROOT / "web" / "index.html"
 MAX_BODY_BYTES = 64 * 1024
 MAX_PROMPT_CHARS_IN = 10_000  # reject absurd inputs before doing any work
+DEFAULT_TRACE_TOP_N = 6
 
 
 class RequestError(ValueError):
@@ -97,6 +98,14 @@ def parse_request(body: dict, cfg: ModelConfig, stoi: dict) -> dict:
     seed = body.get("seed", None)
     if seed is not None:
         seed = num("seed", None, 0, 2**31 - 1, integer=True)
+    trace = body.get("trace", False)
+    if not isinstance(trace, bool):
+        raise RequestError("trace must be true or false")
+    top_n = body.get("top_n", None)
+    if top_n is None:
+        top_n = min(DEFAULT_TRACE_TOP_N, cfg.V)
+    else:
+        top_n = num("top_n", None, 1, cfg.V, integer=True)
 
     clean, dropped = sanitize_prompt(prompt, stoi)
     if not clean:
@@ -115,6 +124,8 @@ def parse_request(body: dict, cfg: ModelConfig, stoi: dict) -> dict:
         "top_k": top_k,
         "greedy": greedy,
         "seed": seed,
+        "trace": trace,
+        "top_n": top_n,
     }
 
 
@@ -133,6 +144,153 @@ def stream_completion(model, params, tok, prompt, max_new, rng, *, temperature=0
         else:
             nxt = sampling.sample(logits, rng, temperature=temperature, top_k=top_k)
         yield tok.decode(nxt)
+        if i < max_new - 1:
+            logits = model.forward_step(nxt[:, None].astype(INT_DTYPE), params, kv)[:, -1, :]
+
+
+def _entropy_bits(probs: np.ndarray) -> float:
+    p = probs[probs > 0.0]
+    if p.size == 0:
+        return 0.0
+    return float(-np.sum(p * np.log2(p)))
+
+
+def build_step_trace(
+    logits: np.ndarray,
+    chosen_id: int,
+    tok,
+    *,
+    step: int,
+    total_steps: int,
+    context_len: int,
+    context_max: int,
+    temperature: float,
+    top_k,
+    greedy: bool,
+    top_n: int = DEFAULT_TRACE_TOP_N,
+) -> dict:
+    """Build a JSON-serializable explanation of one next-character decision.
+
+    Pure helper: reads logits without modifying the core model, KVCache, or RNG.
+    """
+    raw_logits = np.asarray(logits, dtype=np.float64).reshape(-1)
+    V = raw_logits.shape[0]
+    chosen_id = int(chosen_id)
+    top_n = max(1, min(int(top_n), V))
+
+    raw_probs = sampling.probabilities(raw_logits, temperature=1.0, top_k=None)
+    if greedy:
+        eff_probs = raw_probs
+        kept_mask = np.ones(V, dtype=bool)
+        sort_scores = raw_logits
+        mode = "greedy"
+    else:
+        scaled = sampling.apply_temperature(raw_logits, temperature)
+        eff_probs = sampling.probabilities(raw_logits, temperature=temperature, top_k=top_k)
+        if top_k is not None:
+            kept_mask = np.isfinite(sampling.apply_top_k(scaled, top_k))
+        else:
+            kept_mask = np.ones(V, dtype=bool)
+        sort_scores = scaled
+        mode = "sample"
+
+    order = np.argsort(-sort_scores, kind="stable")
+    rank_lookup = np.empty(V, dtype=INT_DTYPE)
+    rank_lookup[order] = np.arange(1, V + 1, dtype=INT_DTYPE)
+
+    shown_ids = [int(idx) for idx in order[:top_n]]
+    if chosen_id not in shown_ids:
+        shown_ids.append(chosen_id)
+
+    candidates = [
+        {
+            "char": tok.itos[idx],
+            "id": idx,
+            "rank": int(rank_lookup[idx]),
+            "logit": float(raw_logits[idx]),
+            "raw_prob": float(raw_probs[idx]),
+            "prob": float(eff_probs[idx]),
+            "kept": bool(kept_mask[idx]),
+            "chosen": idx == chosen_id,
+        }
+        for idx in shown_ids
+    ]
+
+    shown_prob_sum = float(sum(eff_probs[idx] for idx in shown_ids))
+    other_prob = max(0.0, 1.0 - shown_prob_sum)
+    other_count = V - len(shown_ids)
+
+    entropy = _entropy_bits(eff_probs)
+    raw_entropy = _entropy_bits(raw_probs)
+    max_entropy = math.log2(V) if V > 1 else 0.0
+
+    return {
+        "step": int(step),
+        "total_steps": int(total_steps),
+        "context_len": int(context_len),
+        "context_max": int(context_max),
+        "chosen_id": chosen_id,
+        "chosen_rank": int(rank_lookup[chosen_id]),
+        "chosen_logit": float(raw_logits[chosen_id]),
+        "chosen_prob": float(eff_probs[chosen_id]),
+        "chosen_raw_prob": float(raw_probs[chosen_id]),
+        "entropy_bits": entropy,
+        "raw_entropy_bits": raw_entropy,
+        "max_entropy_bits": max_entropy,
+        "effective_choices": float(2.0 ** entropy),
+        "mode": mode,
+        "temperature": float(temperature),
+        "top_k": top_k,
+        "candidates": candidates,
+        "other_prob": other_prob,
+        "other_count": int(other_count),
+    }
+
+
+def stream_completion_with_trace(
+    model,
+    params,
+    tok,
+    prompt,
+    max_new,
+    rng,
+    *,
+    temperature=0.8,
+    top_k=None,
+    greedy=False,
+    top_n=DEFAULT_TRACE_TOP_N,
+):
+    """Yield ``(char, trace_dict)`` pairs one at a time.
+
+    Uses the exact same KV-cache decoding path and RNG draws as ``stream_completion``
+    (and ``generate.py``), so the generated characters are identical for the same seed.
+    """
+    cfg = model.cfg
+    ids = tok.encode(prompt)
+    if ids.size + max_new > cfg.T:
+        raise RequestError("prompt + max_new exceeds the context length")
+    kv = KVCache(cfg, 1)
+    logits = model.prefill(ids[None, :].astype(INT_DTYPE), params, kv)[:, -1, :]
+    for i in range(max_new):
+        if greedy:
+            nxt = sampling.greedy(logits)
+        else:
+            nxt = sampling.sample(logits, rng, temperature=temperature, top_k=top_k)
+        ch = tok.decode(nxt)
+        trace = build_step_trace(
+            logits,
+            int(nxt[0]),
+            tok,
+            step=i + 1,
+            total_steps=max_new,
+            context_len=int(ids.size + i),
+            context_max=cfg.T,
+            temperature=temperature,
+            top_k=top_k,
+            greedy=greedy,
+            top_n=top_n,
+        )
+        yield ch, trace
         if i < max_new - 1:
             logits = model.forward_step(nxt[:, None].astype(INT_DTYPE), params, kv)[:, -1, :]
 
@@ -250,14 +408,34 @@ def make_handler(state: ChatState, allowed_hosts=None):
             try:
                 with state.lock:
                     n = 0
-                    for ch in stream_completion(
-                        state.model, state.params, state.tok, req["prompt"], req["max_new"],
-                        make_rng(seed), temperature=req["temperature"], top_k=req["top_k"],
-                        greedy=req["greedy"],
-                    ):
-                        self.wfile.write((json.dumps({"token": ch}) + "\n").encode("utf-8"))
+                    if req["trace"]:
+                        start = {
+                            "start": True,
+                            "seed": seed,
+                            "used_prompt": req["prompt"],
+                            "truncated": req["truncated"],
+                            "dropped": req["dropped"],
+                            "max_new": req["max_new"],
+                        }
+                        self.wfile.write((json.dumps(start) + "\n").encode("utf-8"))
                         self.wfile.flush()
-                        n += 1
+                        for ch, trace in stream_completion_with_trace(
+                            state.model, state.params, state.tok, req["prompt"], req["max_new"],
+                            make_rng(seed), temperature=req["temperature"], top_k=req["top_k"],
+                            greedy=req["greedy"], top_n=req["top_n"],
+                        ):
+                            self.wfile.write((json.dumps({"token": ch, "trace": trace}) + "\n").encode("utf-8"))
+                            self.wfile.flush()
+                            n += 1
+                    else:
+                        for ch in stream_completion(
+                            state.model, state.params, state.tok, req["prompt"], req["max_new"],
+                            make_rng(seed), temperature=req["temperature"], top_k=req["top_k"],
+                            greedy=req["greedy"],
+                        ):
+                            self.wfile.write((json.dumps({"token": ch}) + "\n").encode("utf-8"))
+                            self.wfile.flush()
+                            n += 1
                 done = {"done": True, "tokens": n, "seed": seed, "used_prompt": req["prompt"],
                         "truncated": req["truncated"], "dropped": req["dropped"]}
                 self.wfile.write((json.dumps(done) + "\n").encode("utf-8"))
@@ -307,9 +485,13 @@ def build_state(
                      corpus_source=corpus_info.source)
 
 
+class _HTTPServer(ThreadingHTTPServer):
+    request_queue_size = 64  # avoid macOS default backlog=5 resets under concurrent bursts
+
+
 def make_server(state: ChatState, host: str = "127.0.0.1", port: int = 8000) -> ThreadingHTTPServer:
     allowed = LOOPBACK_HOSTS if host in ("127.0.0.1", "localhost", "::1") else None
-    return ThreadingHTTPServer((host, port), make_handler(state, allowed))
+    return _HTTPServer((host, port), make_handler(state, allowed))
 
 
 def main(argv=None) -> int:

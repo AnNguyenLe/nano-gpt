@@ -5,39 +5,84 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>nanoGPT in NumPy</title>
 <style>
-  :root { --bg:#212121; --panel:#171717; --user:#2f2f2f; --text:#ececec; --muted:#9b9b9b; --accent:#10a37f; --warn:#d9a441; --err:#e5675d; }
+  :root {
+    --bg:#212121; --panel:#171717; --panel2:#1b1b1b; --user:#2f2f2f; --card:#252525;
+    --border:#2c2c2c; --text:#ececec; --muted:#9b9b9b;
+    --accent:#10a37f; --accent-soft:rgba(16,163,127,.18);
+    --warn:#d9a441; --warn-soft:rgba(217,164,65,.18);
+    --err:#e5675d; --err-soft:rgba(229,103,93,.18);
+    --blue:#5ea8ff; --blue-soft:rgba(94,168,255,.16);
+  }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; background: var(--bg); color: var(--text);
     font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  #app { display: flex; height: 100%; }
-  aside { width: 290px; background: var(--panel); padding: 18px; overflow-y: auto; border-right: 1px solid #2a2a2a; flex-shrink: 0; }
+  #app { display: flex; height: 100%; overflow: hidden; }
+
+  aside { width: 292px; background: var(--panel); padding: 18px; overflow-y: auto; border-right: 1px solid var(--border); flex-shrink: 0; }
   aside h1 { font-size: 16px; margin: 0 0 4px; }
   aside .sub { color: var(--muted); font-size: 12px; margin-bottom: 14px; }
-  label { display: block; font-size: 12px; color: var(--muted); margin: 14px 0 4px; }
-  label span { float: right; color: var(--text); }
-  input[type=range] { width: 100%; accent-color: var(--accent); }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 13px 0 4px; }
+  label span { float: right; color: var(--text); font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
   input[type=number] { width: 100%; background: var(--user); color: var(--text); border: 1px solid #3a3a3a; border-radius: 6px; padding: 6px 8px; }
-  .check { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 13px; }
-  button { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 9px 14px; font-size: 14px; cursor: pointer; }
+  .check { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 13px; cursor: pointer; }
+  .check input { accent-color: var(--accent); cursor: pointer; }
+  .check label { margin: 0; color: var(--text); font-size: 12.5px; cursor: pointer; }
+  button { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 8px 13px; font-size: 13.5px; font-weight: 500; cursor: pointer; transition: opacity .15s, background .15s; }
   button.secondary { background: var(--user); color: var(--text); border: 1px solid #3a3a3a; }
-  button:disabled { opacity: .5; cursor: default; }
-  .box { background: var(--user); border-radius: 8px; padding: 10px 12px; font-size: 12px; color: var(--muted); margin-top: 16px; }
+  button.small { padding: 5px 9px; font-size: 12px; border-radius: 6px; }
+  button:hover:not(:disabled) { filter: brightness(1.08); }
+  button:disabled { opacity: .45; cursor: default; }
+
+  .demo-card { background: linear-gradient(180deg, rgba(16,163,127,.11), rgba(16,163,127,.03));
+    border: 1px solid rgba(16,163,127,.35); border-radius: 10px; padding: 11px 12px; margin-top: 14px; }
+  .demo-card .demo-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .demo-card .demo-title .check { margin-top: 0; }
+  .demo-card .demo-title label { font-weight: 600; color: var(--text); font-size: 13px; }
+  .demo-card .demo-desc { font-size: 11.5px; color: var(--muted); margin-top: 6px; line-height: 1.45; }
+  .demo-sub { margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.08); display: none; }
+  .demo-sub.open { display: block; }
+  .demo-sub label:first-child { margin-top: 0; }
+
+  .box { background: var(--user); border-radius: 8px; padding: 10px 12px; font-size: 12px; color: var(--muted); margin-top: 14px; }
   .box b { color: var(--text); }
-  .vocab { font-family: ui-monospace, Consolas, monospace; color: var(--text); word-break: break-all; }
+  .vocab { font-family: ui-monospace, Consolas, monospace; color: var(--text); word-break: break-all; margin-top: 4px; }
+
   main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
   #banner { padding: 8px 18px; font-size: 13px; background: #3a2f12; color: var(--warn); display: none; }
   #chat { flex: 1; overflow-y: auto; padding: 24px 0 8px; }
   .row { max-width: 760px; margin: 0 auto; padding: 8px 20px; }
-  .who { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
-  .msg { white-space: pre-wrap; word-wrap: break-word; }
-  .row.user .msg { background: var(--user); border-radius: 14px; padding: 10px 14px; display: inline-block; max-width: 100%; }
+  .who { font-size: 12px; color: var(--muted); margin-bottom: 3px; }
+  .msg { white-space: pre-wrap; word-wrap: break-word; line-height: 1.75; }
+  .row.user .msg { background: var(--user); border-radius: 14px; padding: 10px 14px; display: inline-block; max-width: 100%; line-height: 1.55; }
   .row.bot .msg .prompt { color: var(--muted); }
   .row.bot .msg .gen { color: var(--text); }
+
+  /* Clickable confidence-colored generated characters */
+  .tok { border-radius: 3px; padding: 1px 0; cursor: pointer; transition: background .2s, box-shadow .18s; position: relative; }
+  .tok:hover { background: rgba(255,255,255,.14); }
+  .tok.active { background: var(--blue-soft) !important; box-shadow: 0 0 0 1.5px var(--blue); border-radius: 3px; }
+  body.tint-on .tok.conf-high { border-bottom: 2px solid rgba(16,163,127,.72); background: rgba(16,163,127,.11); }
+  body.tint-on .tok.conf-med  { border-bottom: 2px solid rgba(217,164,65,.78); background: rgba(217,164,65,.12); }
+  body.tint-on .tok.conf-low  { border-bottom: 2px solid rgba(229,103,93,.82); background: rgba(229,103,93,.15); }
+  body.tint-on .tok[data-nl="1"]::before { content: "\21B5"; font-size: 11px; color: var(--muted); padding: 0 2px; opacity: .8; }
+  .tok.fresh { animation: tokPop .55s ease-out; }
+  @keyframes tokPop {
+    0%   { background: rgba(16,163,127,.7); color: #fff; box-shadow: 0 0 12px rgba(16,163,127,.65); }
+    100% { box-shadow: none; }
+  }
+  .ghost-slot { display: inline-flex; align-items: center; justify-content: center;
+    min-width: 1.35em; height: 1.35em; padding: 0 4px; margin-left: 2px;
+    border-radius: 4px; border: 1px dashed var(--warn); background: var(--warn-soft);
+    color: var(--warn); font: 600 12px/1 ui-monospace, Consolas, monospace;
+    vertical-align: middle; animation: ghostPulse .7s ease-in-out infinite; }
+  @keyframes ghostPulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .55; transform: scale(.96); } }
+
   .cursor { display: inline-block; width: 7px; height: 1em; background: var(--text); vertical-align: -2px; animation: blink 1s steps(2) infinite; }
   @keyframes blink { 50% { opacity: 0; } }
-  .note { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .note { font-size: 12px; color: var(--muted); margin-top: 5px; }
   .note.err { color: var(--err); }
-  .empty { max-width: 760px; margin: 12vh auto 0; padding: 0 20px; color: var(--muted); }
+  .empty { max-width: 760px; margin: 10vh auto 0; padding: 0 20px; color: var(--muted); }
   .empty h2 { color: var(--text); font-weight: 600; }
   .empty code { background: var(--user); border-radius: 4px; padding: 1px 5px; color: var(--text); }
   footer { padding: 10px 20px 18px; }
@@ -45,15 +90,116 @@
     background: var(--user); border-radius: 18px; padding: 8px 8px 8px 16px; }
   textarea { flex: 1; resize: none; background: transparent; border: 0; outline: 0; color: var(--text);
     font: inherit; max-height: 140px; padding: 6px 0; }
-  #count { text-align: center; font-size: 11px; color: var(--muted); margin-top: 6px; }
-  @media (max-width: 760px) { aside { display: none; } }
+  #count { text-align: center; font-size: 11px; color: var(--muted); margin-top: 6px; min-height: 16px; }
+
+  /* Right-side Next-Token Reasoning Inspector */
+  #inspector { width: 390px; background: var(--panel2); border-left: 1px solid var(--border);
+    display: none; flex-direction: column; flex-shrink: 0; overflow: hidden; }
+  #inspector.open { display: flex; }
+  .insp-head { padding: 14px 16px 12px; border-bottom: 1px solid var(--border); background: var(--panel); }
+  .insp-title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .insp-title { font-size: 14px; font-weight: 600; }
+  .phase-pill { font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 999px; letter-spacing: .01em; }
+  .phase-pill.idle   { background: var(--user); color: var(--muted); }
+  .phase-pill.eval   { background: var(--warn-soft); color: var(--warn); }
+  .phase-pill.picked { background: var(--accent-soft); color: var(--accent); }
+  .phase-pill.paused { background: var(--blue-soft); color: var(--blue); }
+
+  .insp-controls { display: flex; align-items: center; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+  .insp-controls .spacer { flex: 1; }
+  .step-counter { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  .insp-body { flex: 1; overflow-y: auto; padding: 14px 16px 18px; }
+  .insp-idle { color: var(--muted); font-size: 13px; line-height: 1.6; }
+  .insp-idle ol { padding-left: 18px; margin: 10px 0; }
+  .insp-idle li { margin: 7px 0; }
+  .insp-idle b { color: var(--text); }
+
+  .section-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 14px 0 6px; font-weight: 600; }
+  .section-label:first-child { margin-top: 0; }
+
+  .ctx-box { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+  .ctx-strip { font-family: ui-monospace, Consolas, monospace; font-size: 13px; line-height: 1.5;
+    background: #141414; border-radius: 6px; padding: 8px 10px; color: #bdbdbd; word-break: break-all; }
+  .ctx-slot { display: inline-flex; align-items: center; justify-content: center; min-width: 24px;
+    padding: 1px 6px; margin-left: 2px; border-radius: 5px; font-weight: 700; transition: all .22s ease; }
+  .ctx-slot.waiting { border: 1px dashed var(--warn); background: var(--warn-soft); color: var(--warn); }
+  .ctx-slot.filled  { border: 1px solid var(--accent); background: var(--accent-soft); color: #fff; transform: scale(1.06); }
+  .kv-row { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-top: 8px; }
+  .kv-track { height: 5px; background: #141414; border-radius: 999px; overflow: hidden; margin-top: 4px; }
+  .kv-fill { height: 100%; background: var(--blue); border-radius: 999px; transition: width .25s ease-out; }
+
+  .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+  .metric { background: var(--card); border: 1px solid var(--border); border-radius: 9px; padding: 8px 9px; }
+  .metric .m-k { font-size: 10.5px; color: var(--muted); }
+  .metric .m-v { font-size: 16px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .metric .m-s { font-size: 10.5px; color: var(--muted); margin-top: 1px; }
+  .c-high { color: var(--accent); }
+  .c-med  { color: var(--warn); }
+  .c-low  { color: var(--err); }
+
+  .reason-box { background: var(--card); border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0;
+    padding: 9px 11px; font-size: 12.5px; color: var(--text); line-height: 1.5; margin-top: 10px; }
+  .reason-box.evaluating { border-left-color: var(--warn); color: var(--muted); }
+  .reason-box code { background: #141414; padding: 1px 4px; border-radius: 4px; font-size: 12px; color: var(--text); }
+
+  .cand-list { display: flex; flex-direction: column; gap: 7px; }
+  .cand { background: var(--card); border: 1px solid var(--border); border-radius: 9px; padding: 7px 10px;
+    transition: border-color .22s, background .22s, transform .22s, opacity .2s; }
+  .cand.cut { opacity: .52; }
+  .cand.winner { border-color: var(--accent); background: linear-gradient(90deg, rgba(16,163,127,.18), rgba(16,163,127,.05));
+    box-shadow: 0 0 0 1px rgba(16,163,127,.35); }
+  .cand-top { display: flex; align-items: center; gap: 7px; font-size: 12.5px; }
+  .cand-rank { font-size: 11px; color: var(--muted); width: 22px; font-variant-numeric: tabular-nums; }
+  .char-chip { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 22px;
+    padding: 0 6px; border-radius: 5px; background: #141414; border: 1px solid #383838;
+    font: 600 13px/1 ui-monospace, Consolas, monospace; color: var(--text); }
+  .cand.winner .char-chip { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .cand-id { font-size: 11px; color: var(--muted); font-family: ui-monospace, Consolas, monospace; }
+  .cand-tag { font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 999px; letter-spacing: .03em; }
+  .cand-tag.pick { background: var(--accent); color: #fff; }
+  .cand-tag.cut  { background: #363636; color: var(--muted); }
+  .cand-pct { margin-left: auto; font-weight: 700; font-variant-numeric: tabular-nums; font-size: 13px; }
+  .cand-bar-track { height: 7px; background: #141414; border-radius: 999px; overflow: hidden; margin-top: 6px; }
+  .cand-bar-fill { height: 100%; width: 0%; border-radius: 999px; background: #5a6472;
+    transition: width .5s cubic-bezier(.2,.8,.2,1), background .25s; }
+  .cand.rank1 .cand-bar-fill { background: var(--blue); }
+  .cand.winner .cand-bar-fill { background: var(--accent); }
+  .cand-meta { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted);
+    margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .other-row { font-size: 11.5px; color: var(--muted); text-align: right; margin-top: 6px; font-variant-numeric: tabular-nums; }
+
+  .legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: 11px; color: var(--muted);
+    margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+  @media (max-width: 1080px) {
+    #app { flex-direction: column; height: auto; min-height: 100%; overflow: auto; }
+    aside { width: 100%; border-right: 0; border-bottom: 1px solid var(--border); }
+    main { min-height: 55vh; }
+    #inspector { width: 100%; border-left: 0; border-top: 1px solid var(--border); max-height: 70vh; }
+  }
 </style>
 </head>
-<body>
+<body class="tint-on">
 <div id="app">
   <aside>
     <h1>nanoGPT in NumPy</h1>
     <div class="sub">hand-written forward and backward passes, no autograd</div>
+
+    <div class="demo-card">
+      <div class="demo-title">
+        <div class="check"><input id="demo_mode" type="checkbox"><label for="demo_mode">Slow Reasoning Demo</label></div>
+      </div>
+      <div class="demo-desc">Watch the engine score candidate characters, show its confidence level, and slowly fill in each character. Core engine stays identical.</div>
+      <div class="demo-sub" id="demo_sub">
+        <div class="check"><input id="autoplay" type="checkbox" checked><label for="autoplay">Autoplay (auto-advance each token)</label></div>
+        <label>Token animation <span id="v_speed">2000ms</span></label>
+        <input id="step_ms" type="range" min="200" max="4000" step="50" value="2000">
+        <div class="check"><input id="conf_tint" type="checkbox" checked><label for="conf_tint">Color text by confidence</label></div>
+      </div>
+    </div>
 
     <label>Max new characters <span id="v_max">40</span></label>
     <input id="max_new" type="range" min="1" max="63" value="40">
@@ -64,7 +210,7 @@
     <label>Top-k <span id="v_topk">off</span></label>
     <input id="top_k" type="range" min="0" max="55" value="0">
 
-    <div class="check"><input id="greedy" type="checkbox"><label for="greedy" style="margin:0">Greedy (always the most likely character)</label></div>
+    <div class="check"><input id="greedy" type="checkbox"><label for="greedy">Greedy (always the most likely character)</label></div>
 
     <label>Seed (blank = random)</label>
     <input id="seed" type="number" min="0" placeholder="random">
@@ -75,7 +221,7 @@
       <i>(<span id="ctx2">64</span> - max new)</i> characters. It only knows these characters:
       <div class="vocab" id="vocab"></div></div>
 
-    <div style="margin-top:16px; display:flex; gap:8px">
+    <div style="margin-top:14px; display:flex; gap:8px">
       <button class="secondary" id="clear">Clear chat</button>
     </div>
   </aside>
@@ -92,16 +238,404 @@
       <div id="count"></div>
     </footer>
   </main>
+
+  <section id="inspector" aria-label="Next-Token Reasoning Inspector">
+    <div class="insp-head">
+      <div class="insp-title-row">
+        <div class="insp-title">Next-Token Reasoning</div>
+        <span class="phase-pill idle" id="insp_phase">Ready</span>
+      </div>
+      <div class="insp-controls">
+        <button type="button" class="secondary small" id="btn_pause" style="display:none">Pause</button>
+        <button type="button" class="small" id="btn_next" style="display:none">Next step &rarr;</button>
+        <button type="button" class="secondary small" id="btn_fast" style="display:none">Finish fast</button>
+        <button type="button" class="secondary small" id="btn_hist_prev" style="display:none">&larr; Prev</button>
+        <button type="button" class="small" id="btn_replay" style="display:none">&#9654; Autoplay</button>
+        <button type="button" class="secondary small" id="btn_hist_next" style="display:none">Next &rarr;</button>
+        <span class="spacer"></span>
+        <span class="step-counter" id="insp_step"></span>
+      </div>
+    </div>
+    <div class="insp-body" id="insp_body"></div>
+  </section>
 </div>
 
 <script>
 const $ = (id) => document.getElementById(id);
 let info = null, controller = null, busy = false;
+let activeRun = null;      // live Slow Reasoning playback state
+let replayRun = null;      // history autoplay replay state
+let inspectedList = null;  // records[] currently browsed in inspector
+let inspectedIdx = -1;     // index within inspectedList
+let activeSpan = null;     // highlighted <span class="tok"> in chat
 
-function bind(id, out, fmt) { const el = $(id), o = $(out); const f = () => o.textContent = fmt(el.value); el.addEventListener('input', f); f(); }
+function bind(id, out, fmt) {
+  const el = $(id), o = $(out);
+  const f = () => o.textContent = fmt(el.value);
+  el.addEventListener('input', f);
+  f();
+}
 bind('max_new', 'v_max', v => v);
 bind('temperature', 'v_temp', v => (+v).toFixed(2));
 bind('top_k', 'v_topk', v => (+v === 0 ? 'off' : v));
+bind('step_ms', 'v_speed', v => v + 'ms');
+
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+}
+function displayChar(ch) {
+  if (ch === ' ') return '\u2423';
+  if (ch === '\n') return '\u21B5';
+  if (ch === '\t') return '\u21E5';
+  if (ch === '\r') return '\\r';
+  return ch;
+}
+function charWord(ch) {
+  if (ch === ' ') return 'space (\u2423)';
+  if (ch === '\n') return 'newline (\u21B5)';
+  if (ch === '\t') return 'tab (\u21E5)';
+  return "'" + ch + "'";
+}
+function pct(p) {
+  const v = p * 100;
+  if (v === 0) return '0.0%';
+  if (v < 0.1) return '<0.1%';
+  return v.toFixed(1) + '%';
+}
+function confClass(p) {
+  if (p >= 0.70) return 'conf-high';
+  if (p >= 0.30) return 'conf-med';
+  return 'conf-low';
+}
+function confLabel(p) {
+  if (p >= 0.70) return { text: 'High confidence', cls: 'c-high' };
+  if (p >= 0.30) return { text: 'Medium confidence', cls: 'c-med' };
+  return { text: 'Low confidence', cls: 'c-low' };
+}
+function fmtLogit(z) { return (z >= 0 ? '+' : '') + z.toFixed(2); }
+
+function syncDemoUI() {
+  const on = $('demo_mode').checked;
+  $('demo_sub').classList.toggle('open', on);
+  if (on || (inspectedList && inspectedList.length)) {
+    $('inspector').classList.add('open');
+  } else {
+    $('inspector').classList.remove('open');
+  }
+  if (!inspectedList && !activeRun) renderInspectorIdle();
+}
+$('demo_mode').addEventListener('change', syncDemoUI);
+$('autoplay').addEventListener('change', () => {
+  if (activeRun && $('autoplay').checked && activeRun.waitingStep) {
+    activeRun.waitingStep = false;
+    activeRun.stepRequested = true;
+    activeRun.wake();
+  }
+  updateInspectorButtons();
+});
+$('conf_tint').addEventListener('change', () => {
+  document.body.classList.toggle('tint-on', $('conf_tint').checked);
+});
+
+function setPhase(cls, label) {
+  const el = $('insp_phase');
+  el.className = 'phase-pill ' + cls;
+  el.textContent = label;
+}
+
+function updateInspectorButtons() {
+  const running = Boolean(activeRun);
+  const replaying = Boolean(replayRun);
+  $('btn_pause').style.display = running ? '' : 'none';
+  $('btn_fast').style.display = running ? '' : 'none';
+  $('btn_next').style.display = running && (activeRun.paused || activeRun.waitingStep) ? '' : 'none';
+  if (running) {
+    $('btn_pause').textContent = activeRun.paused ? 'Resume' : 'Pause';
+  }
+  const hasHist = !running && inspectedList && inspectedList.length > 0;
+  $('btn_hist_prev').style.display = hasHist ? '' : 'none';
+  $('btn_replay').style.display = hasHist ? '' : 'none';
+  $('btn_hist_next').style.display = hasHist ? '' : 'none';
+  if (hasHist) {
+    $('btn_hist_prev').disabled = replaying || inspectedIdx <= 0;
+    $('btn_hist_next').disabled = replaying || inspectedIdx >= inspectedList.length - 1;
+    $('btn_replay').textContent = replaying ? '\u23F8 Stop' : '\u25B6 Autoplay';
+    $('btn_replay').className = replaying ? 'secondary small' : 'small';
+  }
+}
+
+function renderInspectorIdle() {
+  setPhase('idle', 'Ready');
+  $('insp_step').textContent = '';
+  updateInspectorButtons();
+  $('insp_body').innerHTML =
+    '<div class="insp-idle">' +
+      '<p><b>How Slow Reasoning Demo works:</b></p>' +
+      '<ol>' +
+        '<li>The unmodified NumPy engine reads your context using its <b>KV-Cache (Key-Value Cache)</b> and computes one raw score (<b>logit</b>) per vocabulary character.</li>' +
+        '<li>Temperature scaling, optional Top-k filtering, and <b>Softmax</b> convert those scores into exact confidence percentages summing to 100%.</li>' +
+        '<li>Each step first animates the top contenders competing, then highlights the picked character and slowly fills it into the reply.</li>' +
+      '</ol>' +
+      '<p>Send any prompt to watch live, or click any generated character afterward to inspect its exact math.</p>' +
+    '</div>';
+}
+
+function buildReasoningText(t, phase, seed) {
+  const picked = t.candidates.find(c => c.chosen);
+  const top1 = t.candidates[0];
+  const cl = confLabel(t.chosen_prob).text;
+  if (phase === 'evaluating') {
+    const modeNote = t.mode === 'greedy'
+      ? 'Greedy mode will select the #1 highest-scoring character.'
+      : ('Weighted sampling (Temperature ' + t.temperature.toFixed(2) +
+         (t.top_k !== null ? ', Top-k ' + t.top_k : '') + ') is weighing these candidates.');
+    return 'Comparing raw scores (logits) and Softmax probabilities across ' +
+      (t.candidates.length + t.other_count) + ' vocabulary characters (~' +
+      t.effective_choices.toFixed(1) + ' effective choices). ' + modeNote;
+  }
+  const pickedWord = charWord(picked.char);
+  const tempChanged = t.mode !== 'greedy' && (Math.abs(t.temperature - 1.0) > 1e-6 || t.top_k !== null);
+  const probText = tempChanged
+    ? ('<code>' + pct(t.chosen_raw_prob) + '</code> raw &rarr; <code>' + pct(t.chosen_prob) + '</code> final')
+    : ('<code>' + pct(t.chosen_prob) + '</code>');
+
+  let sentence = '';
+  if (t.mode === 'greedy') {
+    sentence = '<b>' + cl + ':</b> Greedy mode ignores Temperature/Top-k and deterministically picked <code>#1</code> ' +
+      esc(pickedWord) + ' (logit <code>' + fmtLogit(t.chosen_logit) + '</code>, ' + probText + ').';
+  } else if (t.chosen_rank === 1) {
+    sentence = '<b>' + cl + ':</b> ' + esc(pickedWord) + ' led with logit <code>' + fmtLogit(t.chosen_logit) +
+      '</code> (' + probText + ') and won weighted sampling at <code>#1</code>' +
+      (seed !== null && seed !== undefined ? ' (seed ' + seed + ')' : '') + '.';
+  } else {
+    sentence = '<b>Creative draw (Rank #' + t.chosen_rank + '):</b> ' + esc(charWord(top1.char)) +
+      ' was #1 (<code>' + pct(top1.prob) + '</code>), but weighted sampling' +
+      (seed !== null && seed !== undefined ? ' (seed ' + seed + ')' : '') +
+      ' landed on ' + esc(pickedWord) + ' (' + probText + ', logit <code>' + fmtLogit(t.chosen_logit) + '</code>).';
+  }
+  if (t.mode !== 'greedy' && t.top_k !== null) {
+    const cutCount = (t.candidates.length + t.other_count) - t.top_k;
+    if (cutCount > 0) {
+      sentence += ' Top-k kept the top <code>' + t.top_k + '</code> and zeroed out <code>' + cutCount + '</code> others.';
+    }
+  }
+  return sentence;
+}
+
+function renderTrace(t, prefixBefore, phase, seed, animateBars) {
+  const chosenCand = t.candidates.find(c => c.chosen);
+  const chosenCh = chosenCand ? chosenCand.char : '';
+  const tail = prefixBefore.length > 34 ? ('\u2026' + prefixBefore.slice(-34)) : prefixBefore;
+  const kvAfter = phase === 'evaluating' ? t.context_len : Math.min(t.context_len + 1, t.context_max);
+  const kvPct = Math.min(100, (kvAfter / t.context_max) * 100);
+  const cl = confLabel(t.chosen_prob);
+  const showRaw = t.mode !== 'greedy' && (Math.abs(t.temperature - 1.0) > 1e-6 || t.top_k !== null);
+
+  $('insp_step').textContent = 'Step ' + t.step + ' / ' + t.total_steps;
+  if (phase === 'evaluating') setPhase('eval', 'Evaluating\u2026');
+  else if (activeRun && (activeRun.paused || activeRun.waitingStep)) setPhase('paused', 'Paused \u00B7 Filled');
+  else setPhase('picked', activeRun ? 'Filled In' : 'Inspecting');
+
+  const slotHtml = phase === 'evaluating'
+    ? '<span class="ctx-slot waiting">?</span>'
+    : '<span class="ctx-slot filled" title="' + esc(charWord(chosenCh)) + '">' + esc(displayChar(chosenCh)) + '</span>';
+
+  const confValueHtml = phase === 'evaluating'
+    ? '<div class="m-v" style="color:var(--warn)">\u2026</div><div class="m-s">Scoring ' + (t.candidates.length + t.other_count) + ' chars</div>'
+    : '<div class="m-v ' + cl.cls + '">' + pct(t.chosen_prob) + '</div><div class="m-s">' + cl.text + '</div>';
+
+  const rankValueHtml = phase === 'evaluating'
+    ? '<div class="m-v" style="color:var(--muted)">?</div><div class="m-s">' + (t.mode === 'greedy' ? 'Greedy argmax' : 'Sampling') + '</div>'
+    : '<div class="m-v">#' + t.chosen_rank + '</div><div class="m-s">' + (t.mode === 'greedy' ? 'Greedy argmax' : 'Weighted draw') + '</div>';
+
+  const candRows = t.candidates.map((c) => {
+    const isWin = phase !== 'evaluating' && c.chosen;
+    const isCut = !c.kept;
+    const barW = c.prob > 0 ? Math.max(1.5, c.prob * 100) : 0;
+    const cls = ['cand', c.rank === 1 ? 'rank1' : '', isWin ? 'winner' : '', isCut ? 'cut' : ''].filter(Boolean).join(' ');
+    const tag = isWin
+      ? '<span class="cand-tag pick">PICKED</span>'
+      : (isCut ? '<span class="cand-tag cut">CUT (top-k)</span>' : '');
+    const rawPart = showRaw ? ('<span>raw ' + pct(c.raw_prob) + '</span>') : '';
+    return (
+      '<div class="' + cls + '">' +
+        '<div class="cand-top">' +
+          '<span class="cand-rank">#' + c.rank + '</span>' +
+          '<span class="char-chip" title="' + esc(charWord(c.char)) + '">' + esc(displayChar(c.char)) + '</span>' +
+          '<span class="cand-id">id ' + c.id + '</span>' +
+          tag +
+          '<span class="cand-pct">' + pct(c.prob) + '</span>' +
+        '</div>' +
+        '<div class="cand-bar-track"><div class="cand-bar-fill" data-w="' + barW.toFixed(2) + '%" style="width:' + (animateBars ? '0%' : barW.toFixed(2) + '%') + '"></div></div>' +
+        '<div class="cand-meta"><span>logit ' + fmtLogit(c.logit) + '</span>' + rawPart + '</div>' +
+      '</div>'
+    );
+  }).join('');
+
+  const otherHtml = t.other_count > 0
+    ? '<div class="other-row">All other ' + t.other_count + ' characters combined: ' + pct(t.other_prob) + '</div>'
+    : '';
+
+  $('insp_body').innerHTML =
+    '<div class="section-label">Context Window &amp; Live Fill-In</div>' +
+    '<div class="ctx-box">' +
+      '<div class="ctx-strip">' + esc(tail) + slotHtml + '</div>' +
+      '<div class="kv-row"><span>KV-Cache (Key-Value Cache)</span><span>' + kvAfter + ' / ' + t.context_max + ' slots</span></div>' +
+      '<div class="kv-track"><div class="kv-fill" style="width:' + kvPct.toFixed(1) + '%"></div></div>' +
+    '</div>' +
+    '<div class="metrics">' +
+      '<div class="metric"><div class="m-k">Confidence</div>' + confValueHtml + '</div>' +
+      '<div class="metric"><div class="m-k">Picked Rank</div>' + rankValueHtml + '</div>' +
+      '<div class="metric" title="Shannon Entropy: 2^(entropy) is the effective number of equally likely choices the model feels torn between.">' +
+        '<div class="m-k">Uncertainty</div>' +
+        '<div class="m-v">' + t.effective_choices.toFixed(1) + '</div>' +
+        '<div class="m-s">' + t.entropy_bits.toFixed(2) + ' bits</div>' +
+      '</div>' +
+    '</div>' +
+    '<div class="reason-box ' + (phase === 'evaluating' ? 'evaluating' : '') + '">' +
+      buildReasoningText(t, phase, seed) +
+    '</div>' +
+    '<div class="section-label">Top Candidate Probabilities (Softmax)</div>' +
+    '<div class="cand-list">' + candRows + '</div>' +
+    otherHtml +
+    '<div class="legend">' +
+      '<span><i class="dot" style="background:var(--accent)"></i>High (&ge;70%)</span>' +
+      '<span><i class="dot" style="background:var(--warn)"></i>Medium (30&ndash;69%)</span>' +
+      '<span><i class="dot" style="background:var(--err)"></i>Low (&lt;30%)</span>' +
+    '</div>';
+
+  if (animateBars) {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        $('insp_body').querySelectorAll('.cand-bar-fill').forEach(el => {
+          el.style.width = el.getAttribute('data-w');
+        });
+      });
+    });
+  }
+}
+
+function stopReplay() {
+  if (!replayRun) return;
+  replayRun.aborted = true;
+  replayRun.wake();
+}
+
+function selectHistory(records, idx) {
+  if (!records || idx < 0 || idx >= records.length) return;
+  stopReplay();
+  if (activeSpan) activeSpan.classList.remove('active');
+  inspectedList = records;
+  inspectedIdx = idx;
+  const rec = records[idx];
+  activeSpan = rec.spanEl;
+  if (activeSpan) activeSpan.classList.add('active');
+  $('inspector').classList.add('open');
+  renderTrace(rec.trace, rec.prefixBefore, 'picked', rec.seed, false);
+  updateInspectorButtons();
+}
+
+async function startReplay() {
+  if (activeRun || !inspectedList || !inspectedList.length) return;
+  if (replayRun) { stopReplay(); return; }
+  const records = inspectedList;
+  const startIdx = inspectedIdx >= records.length - 1 ? 0 : inspectedIdx;
+  const rep = {
+    aborted: false,
+    _wakers: [],
+    wake() { const ws = this._wakers; this._wakers = []; for (const fn of ws) fn(); },
+    sleep(ms) {
+      return new Promise((resolve) => {
+        let timer = null;
+        const done = () => { if (timer !== null) clearTimeout(timer); resolve(); };
+        this._wakers.push(done);
+        timer = setTimeout(done, ms);
+      });
+    },
+  };
+  replayRun = rep;
+  updateInspectorButtons();
+  try {
+    for (let i = startIdx; i < records.length; i++) {
+      if (rep.aborted) break;
+      const rec = records[i];
+      inspectedIdx = i;
+      if (activeSpan) activeSpan.classList.remove('active');
+      activeSpan = rec.spanEl;
+      if (activeSpan) activeSpan.classList.add('active');
+
+      const totalMs = +$('step_ms').value;
+      const beat1Ms = Math.max(80, Math.round(totalMs * 0.56));
+      const beat2Ms = Math.max(60, totalMs - beat1Ms);
+
+      renderTrace(rec.trace, rec.prefixBefore, 'evaluating', rec.seed, true);
+      setPhase('eval', 'Autoplay \u00B7 Evaluating\u2026');
+      await rep.sleep(beat1Ms);
+      if (rep.aborted) break;
+
+      if (activeSpan) {
+        activeSpan.classList.remove('fresh');
+        void activeSpan.offsetWidth;
+        activeSpan.classList.add('fresh');
+      }
+      renderTrace(rec.trace, rec.prefixBefore, 'picked', rec.seed, false);
+      setPhase('picked', 'Autoplay \u00B7 Filled In');
+      await rep.sleep(beat2Ms);
+    }
+  } finally {
+    if (replayRun === rep) replayRun = null;
+    if (inspectedList && inspectedIdx >= 0 && inspectedIdx < inspectedList.length) {
+      const rec = inspectedList[inspectedIdx];
+      renderTrace(rec.trace, rec.prefixBefore, 'picked', rec.seed, false);
+    }
+    updateInspectorButtons();
+  }
+}
+
+$('btn_hist_prev').addEventListener('click', () => {
+  if (!activeRun && !replayRun && inspectedList && inspectedIdx > 0) selectHistory(inspectedList, inspectedIdx - 1);
+});
+$('btn_replay').addEventListener('click', () => {
+  if (replayRun) stopReplay();
+  else startReplay();
+});
+$('btn_hist_next').addEventListener('click', () => {
+  if (!activeRun && !replayRun && inspectedList && inspectedIdx < inspectedList.length - 1) selectHistory(inspectedList, inspectedIdx + 1);
+});
+$('btn_pause').addEventListener('click', () => {
+  if (!activeRun) return;
+  activeRun.paused = !activeRun.paused;
+  if (!activeRun.paused) activeRun.waitingStep = false;
+  updateInspectorButtons();
+  activeRun.wake();
+});
+$('btn_next').addEventListener('click', () => {
+  if (!activeRun) return;
+  activeRun.stepRequested = true;
+  activeRun.waitingStep = false;
+  activeRun.wake();
+});
+$('btn_fast').addEventListener('click', () => {
+  if (!activeRun) return;
+  activeRun.skipToEnd = true;
+  activeRun.paused = false;
+  activeRun.waitingStep = false;
+  updateInspectorButtons();
+  activeRun.wake();
+});
+
+document.addEventListener('keydown', (ev) => {
+  const tag = document.activeElement ? document.activeElement.tagName : '';
+  if (tag === 'TEXTAREA' || tag === 'INPUT') return;
+  if (activeRun && (activeRun.paused || activeRun.waitingStep) && (ev.key === 'ArrowRight' || ev.key === ' ')) {
+    ev.preventDefault();
+    $('btn_next').click();
+  } else if (!activeRun && inspectedList && inspectedList.length) {
+    if (ev.key === ' ') { ev.preventDefault(); $('btn_replay').click(); }
+    else if (!replayRun && ev.key === 'ArrowLeft') { ev.preventDefault(); $('btn_hist_prev').click(); }
+    else if (!replayRun && ev.key === 'ArrowRight') { ev.preventDefault(); $('btn_hist_next').click(); }
+  }
+});
 
 async function loadInfo() {
   const r = await fetch('/api/info'); info = await r.json();
@@ -119,24 +653,33 @@ async function loadInfo() {
     b.textContent = 'No trained checkpoint found: these are random weights, so the output is noise. Run: python -u train.py --save model.ckpt, then restart serve.py.';
   }
   showEmpty();
+  syncDemoUI();
 }
 
-function esc(s) { return s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function showEmpty() {
   if ($('chat').children.length) return;
-  const isShakespeare = info && ((info.source || '').toLowerCase().includes('shakespeare') || info.corpus_source === 'bundled');
+  const src = info && info.source ? info.source.toLowerCase() : '';
+  if (src.includes('dailydialog')) {
+    $('chat').innerHTML = '<div class="empty"><h2>Start an everyday conversation</h2>' +
+      '<p>This checkpoint was trained on 9,908 everyday English conversations (DailyDialog), so try turns like ' +
+      '<code>A: Hello, how are you?\\nB: </code>, <code>A: What are you doing today?\\nB: </code> or <code>A: Can you help me?\\nB: </code>.</p>' +
+      '<p>Turn on <b>Slow Reasoning Demo</b> in the left sidebar to watch the confidence bars and character fill-in step by step.</p></div>';
+    return;
+  }
+  const isShakespeare = info && (src.includes('shakespeare') || info.corpus_source === 'bundled');
   if (isShakespeare) {
     $('chat').innerHTML = '<div class="empty"><h2>Give it a line of verse or dramatic dialogue</h2>' +
       '<p>This checkpoint was trained on Shakespeare\'s plays, so try poetic text continuations such as ' +
       '<code>ROMEO:\\nO, </code>, <code>To be, or not to </code> or <code>JULIET:\\nSpeak to me of love.\\n\\nROMEO:\\n</code>.</p>' +
-      '<p>As a character-level language model, it continues the style and speakers of dramatic text rather than answering general Q&amp;A instructions.</p></div>';
+      '<p>Turn on <b>Slow Reasoning Demo</b> in the left sidebar to watch the confidence bars and character fill-in step by step.</p></div>';
     return;
   }
   $('chat').innerHTML = '<div class="empty"><h2>Give it the start of a sentence</h2>' +
     '<p>It was trained on a synthetic corpus of short, simple English-like sentences, so try something like ' +
     '<code>The rain </code>, <code>Remember </code> or <code>Good, from </code> and see how it continues.</p>' +
-    '<p>It will not answer questions or follow instructions: it only predicts the next character.</p></div>';
+    '<p>Turn on <b>Slow Reasoning Demo</b> in the left sidebar to watch the confidence bars and character fill-in step by step.</p></div>';
 }
+
 function addRow(kind, html) {
   if ($('chat').querySelector('.empty')) $('chat').innerHTML = '';
   const d = document.createElement('div'); d.className = 'row ' + kind;
@@ -146,10 +689,256 @@ function addRow(kind, html) {
 function addNote(row, text, err) {
   const n = document.createElement('div'); n.className = 'note' + (err ? ' err' : ''); n.textContent = text; row.appendChild(n);
 }
+function setBusy(b) {
+  busy = b;
+  $('send').disabled = b;
+  $('stop').style.display = b ? '' : 'none';
+  $('send').style.display = b ? 'none' : '';
+}
 
-function setBusy(b) { busy = b; $('send').disabled = b; $('stop').style.display = b ? '' : 'none'; $('send').style.display = b ? 'none' : ''; }
+function makeTokSpan(token, trace, records, idx) {
+  const sp = document.createElement('span');
+  sp.className = 'tok ' + confClass(trace.chosen_prob);
+  sp.textContent = token;
+  if (token === '\n') sp.dataset.nl = '1';
+  sp.title = charWord(token) + ' \u2014 ' + pct(trace.chosen_prob) + ' confidence (Rank #' + trace.chosen_rank + ') \u2022 Click to inspect';
+  sp.addEventListener('click', () => {
+    if (activeRun) return;
+    selectHistory(records, idx);
+  });
+  return sp;
+}
+
+async function sendNormal(params, row, promptEl, genEl) {
+  const r = await fetch('/api/generate', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(params), signal: controller.signal
+  });
+  if (!r.ok) { const e = await r.json(); throw new Error(e.error || ('HTTP ' + r.status)); }
+  const reader = r.body.getReader(), dec = new TextDecoder(); let buf = '';
+  for (;;) {
+    const {value, done} = await reader.read(); if (done) break;
+    buf += dec.decode(value, {stream: true});
+    let i; while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i); buf = buf.slice(i + 1); if (!line) continue;
+      const m = JSON.parse(line);
+      if (m.token !== undefined) { genEl.textContent += m.token; $('chat').scrollTop = $('chat').scrollHeight; }
+      else if (m.error) { throw new Error(m.error); }
+      else if (m.done) {
+        promptEl.textContent = m.used_prompt;
+        const bits = [m.tokens + ' characters', 'seed ' + m.seed];
+        if (m.truncated) bits.push('your prompt was cut by ' + m.truncated + ' leading character(s) to fit the ' + info.context_length + '-character context');
+        if (m.dropped.length) bits.push('ignored unknown characters: ' + JSON.stringify(m.dropped.join('')));
+        addNote(row, bits.join(' | '));
+      }
+    }
+  }
+}
+
+async function sendDemo(params, row, promptEl, genEl) {
+  $('inspector').classList.add('open');
+  if (activeSpan) { activeSpan.classList.remove('active'); activeSpan = null; }
+  const c = row.querySelector('.cursor'); if (c) c.remove();
+
+  const ghost = document.createElement('span');
+  ghost.className = 'ghost-slot';
+  ghost.textContent = '?';
+  genEl.appendChild(ghost);
+
+  const run = {
+    queue: [],
+    records: [],
+    usedPrompt: '',
+    seed: null,
+    streamDone: false,
+    doneMsg: null,
+    streamError: null,
+    aborted: false,
+    paused: false,
+    waitingStep: false,
+    stepRequested: false,
+    skipToEnd: false,
+    _wakers: [],
+    wake() {
+      const ws = this._wakers;
+      this._wakers = [];
+      for (const fn of ws) fn();
+    },
+    waitSignal(timeoutMs) {
+      return new Promise((resolve) => {
+        let timer = null;
+        const done = () => {
+          if (timer !== null) clearTimeout(timer);
+          resolve();
+        };
+        this._wakers.push(done);
+        if (timeoutMs !== undefined) timer = setTimeout(done, timeoutMs);
+      });
+    },
+  };
+  activeRun = run;
+  updateInspectorButtons();
+
+  async function sleepInterruptible(ms, ignorePause) {
+    const end = performance.now() + ms;
+    while (!run.aborted && !run.skipToEnd && !run.stepRequested) {
+      if (run.paused && !ignorePause) {
+        setPhase('paused', 'Paused');
+        updateInspectorButtons();
+        await run.waitSignal();
+        continue;
+      }
+      const rem = end - performance.now();
+      if (rem <= 0) break;
+      await run.waitSignal(Math.min(rem, 120));
+    }
+  }
+
+  async function readStream() {
+    try {
+      const r = await fetch('/api/generate', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({...params, trace: true, top_n: 6}), signal: controller.signal
+      });
+      if (!r.ok) { const e = await r.json(); throw new Error(e.error || ('HTTP ' + r.status)); }
+      const reader = r.body.getReader(), dec = new TextDecoder(); let buf = '';
+      for (;;) {
+        const {value, done} = await reader.read(); if (done) break;
+        buf += dec.decode(value, {stream: true});
+        let i; while ((i = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, i); buf = buf.slice(i + 1); if (!line) continue;
+          const m = JSON.parse(line);
+          if (m.start) {
+            run.usedPrompt = m.used_prompt;
+            run.seed = m.seed;
+            promptEl.textContent = m.used_prompt;
+          } else if (m.token !== undefined) {
+            run.queue.push({ token: m.token, trace: m.trace });
+            run.wake();
+          } else if (m.error) {
+            throw new Error(m.error);
+          } else if (m.done) {
+            run.doneMsg = m;
+            if (!run.usedPrompt) { run.usedPrompt = m.used_prompt; promptEl.textContent = m.used_prompt; }
+            if (run.seed === null) run.seed = m.seed;
+          }
+        }
+      }
+    } catch (e) {
+      if (e.name === 'AbortError') run.aborted = true;
+      else run.streamError = e;
+    } finally {
+      run.streamDone = true;
+      run.wake();
+    }
+  }
+
+  async function playQueue() {
+    let generatedSoFar = '';
+    while (!run.aborted) {
+      if (run.queue.length === 0) {
+        if (run.streamDone) break;
+        await run.waitSignal();
+        continue;
+      }
+      const item = run.queue.shift();
+      const prefixBefore = run.usedPrompt + generatedSoFar;
+
+      if (run.skipToEnd) {
+        const idx = run.records.length;
+        const sp = makeTokSpan(item.token, item.trace, run.records, idx);
+        genEl.insertBefore(sp, ghost);
+        run.records.push({ token: item.token, trace: item.trace, spanEl: sp, prefixBefore, seed: run.seed });
+        generatedSoFar += item.token;
+        continue;
+      }
+
+      // If paused before next step begins, wait cleanly
+      let steppingOnce = false;
+      while (run.paused && !run.aborted && !run.skipToEnd && !run.stepRequested) {
+        setPhase('paused', 'Paused');
+        updateInspectorButtons();
+        await run.waitSignal();
+      }
+      if (run.aborted) break;
+      if (run.paused && run.stepRequested) steppingOnce = true;
+      run.stepRequested = false;
+
+      // Beat 1: Show candidate bars filling in while slot pulses [ ? ]
+      ghost.style.display = '';
+      renderTrace(item.trace, prefixBefore, 'evaluating', run.seed, true);
+      updateInspectorButtons();
+      $('chat').scrollTop = $('chat').scrollHeight;
+
+      const totalMs = +$('step_ms').value;
+      const beat1Ms = Math.max(80, Math.round(totalMs * 0.56));
+      const beat2Ms = Math.max(60, totalMs - beat1Ms);
+      await sleepInterruptible(beat1Ms, steppingOnce);
+      if (run.aborted) break;
+
+      // Beat 2: Lock winner and fill the character into the chat
+      const idx = run.records.length;
+      const sp = makeTokSpan(item.token, item.trace, run.records, idx);
+      sp.classList.add('fresh');
+      genEl.insertBefore(sp, ghost);
+      if (activeSpan) activeSpan.classList.remove('active');
+      activeSpan = sp;
+      sp.classList.add('active');
+      run.records.push({ token: item.token, trace: item.trace, spanEl: sp, prefixBefore, seed: run.seed });
+      generatedSoFar += item.token;
+      renderTrace(item.trace, prefixBefore, 'picked', run.seed, false);
+      $('chat').scrollTop = $('chat').scrollHeight;
+
+      if (run.skipToEnd) continue;
+
+      const isManualStep = !$('autoplay').checked;
+      const moreComing = run.queue.length > 0 || !run.streamDone;
+      if ((isManualStep || steppingOnce) && moreComing) {
+        run.waitingStep = true;
+        run.stepRequested = false;
+        setPhase('paused', steppingOnce ? 'Paused \u00B7 Filled' : 'Manual Step \u00B7 Click Next');
+        updateInspectorButtons();
+        while (run.waitingStep && !run.aborted && !run.skipToEnd && !run.stepRequested) {
+          await run.waitSignal();
+        }
+        run.waitingStep = false;
+        if (!run.paused) run.stepRequested = false;
+      } else {
+        await sleepInterruptible(beat2Ms, false);
+        run.stepRequested = false;
+      }
+    }
+  }
+
+  try {
+    await Promise.all([readStream(), playQueue()]);
+  } finally {
+    ghost.remove();
+    activeRun = null;
+  }
+
+  if (run.records.length > 0) {
+    selectHistory(run.records, run.records.length - 1);
+  } else {
+    updateInspectorButtons();
+  }
+
+  if (run.aborted) {
+    addNote(row, 'stopped (' + run.records.length + ' character' + (run.records.length === 1 ? '' : 's') + ' shown \u2014 click any character to inspect)');
+  } else if (run.streamError) {
+    addNote(row, run.streamError.message, true);
+  } else if (run.doneMsg) {
+    const m = run.doneMsg;
+    promptEl.textContent = m.used_prompt;
+    const bits = [m.tokens + ' characters', 'seed ' + m.seed, 'click any character to inspect'];
+    if (m.truncated) bits.push('your prompt was cut by ' + m.truncated + ' leading character(s) to fit the ' + info.context_length + '-character context');
+    if (m.dropped.length) bits.push('ignored unknown characters: ' + JSON.stringify(m.dropped.join('')));
+    addNote(row, bits.join(' | '));
+  }
+}
 
 async function send(text) {
+  stopReplay();
   const params = {
     prompt: text,
     max_new: +$('max_new').value,
@@ -163,33 +952,17 @@ async function send(text) {
   const promptEl = row.querySelector('.prompt'), genEl = row.querySelector('.gen');
   setBusy(true); controller = new AbortController();
   try {
-    const r = await fetch('/api/generate', { method: 'POST', headers: {'Content-Type': 'application/json'},
-                                             body: JSON.stringify(params), signal: controller.signal });
-    if (!r.ok) { const e = await r.json(); throw new Error(e.error || ('HTTP ' + r.status)); }
-    const reader = r.body.getReader(), dec = new TextDecoder(); let buf = '';
-    for (;;) {
-      const {value, done} = await reader.read(); if (done) break;
-      buf += dec.decode(value, {stream: true});
-      let i; while ((i = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, i); buf = buf.slice(i + 1); if (!line) continue;
-        const m = JSON.parse(line);
-        if (m.token !== undefined) { genEl.textContent += m.token; $('chat').scrollTop = $('chat').scrollHeight; }
-        else if (m.error) { throw new Error(m.error); }
-        else if (m.done) {
-          promptEl.textContent = m.used_prompt;
-          const bits = [m.tokens + ' characters', 'seed ' + m.seed];
-          if (m.truncated) bits.push('your prompt was cut by ' + m.truncated + ' leading character(s) to fit the ' + info.context_length + '-character context');
-          if (m.dropped.length) bits.push('ignored unknown characters: ' + JSON.stringify(m.dropped.join('')));
-          addNote(row, bits.join(' | '));
-        }
-      }
+    if ($('demo_mode').checked) {
+      await sendDemo(params, row, promptEl, genEl);
+    } else {
+      await sendNormal(params, row, promptEl, genEl);
     }
   } catch (e) {
     if (e.name === 'AbortError') addNote(row, 'stopped');
     else addNote(row, e.message, true);
   } finally {
     const c = row.querySelector('.cursor'); if (c) c.remove();
-    setBusy(false); controller = null; $('input').focus();
+    setBusy(false); controller = null; updateInspectorButtons(); $('input').focus();
   }
 }
 
@@ -198,13 +971,26 @@ $('form').addEventListener('submit', (ev) => {
   const t = $('input').value; if (!t.trim()) return;
   $('input').value = ''; autosize(); send(t);
 });
-$('input').addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); $('form').requestSubmit(); } });
+$('input').addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); $('form').requestSubmit(); }
+});
 $('input').addEventListener('input', () => { autosize(); counter(); });
-$('stop').addEventListener('click', () => controller && controller.abort());
-$('clear').addEventListener('click', () => { if (busy) return; $('chat').innerHTML = ''; showEmpty(); });
+$('stop').addEventListener('click', () => {
+  if (activeRun) { activeRun.aborted = true; activeRun.wake(); }
+  if (controller) controller.abort();
+});
+$('clear').addEventListener('click', () => {
+  if (busy) return;
+  stopReplay();
+  $('chat').innerHTML = '';
+  inspectedList = null; inspectedIdx = -1; activeSpan = null;
+  showEmpty(); syncDemoUI();
+});
 function autosize() { const t = $('input'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 140) + 'px'; }
 function counter() {
-  if (!info) return; const t = $('input').value; const unk = [...new Set([...t].filter(c => !info.vocab.includes(c)))];
+  if (!info) return;
+  const t = $('input').value;
+  const unk = [...new Set([...t].filter(c => !info.vocab.includes(c)))];
   $('count').textContent = unk.length ? 'unknown to the model (will be ignored): ' + JSON.stringify(unk.join('')) : '';
 }
 loadInfo().catch(e => { $('banner').style.display = 'block'; $('banner').textContent = 'Could not reach the server: ' + e.message; });

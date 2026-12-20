@@ -381,3 +381,126 @@ def test_build_state_supports_data_dir_and_checkpoint_stem_auto_resolution(tmp_p
     assert state_auto.model.cfg.V == 4 and state_auto.corpus_source == "bundled"
     assert state_explicit.model.cfg.V == 4 and state_explicit.corpus_source == "bundled"
     assert serve.default_max_new(ModelConfig(V=65, T=128)) == 80
+
+
+# ---------------------------------------------------------------------------
+# Slow Reasoning Demo / per-step trace mode
+# ---------------------------------------------------------------------------
+def test_parse_request_trace_and_top_n_defaults_and_validation(tok):
+    req = serve.parse_request({"prompt": "rain"}, _CFG, tok.stoi)
+    assert req["trace"] is False
+    assert req["top_n"] == min(serve.DEFAULT_TRACE_TOP_N, _CFG.V)
+
+    req_on = serve.parse_request({"prompt": "rain", "trace": True, "top_n": 4}, _CFG, tok.stoi)
+    assert req_on["trace"] is True and req_on["top_n"] == 4
+
+    for bad in (
+        {"prompt": "rain", "trace": "yes"},
+        {"prompt": "rain", "trace": 1},
+        {"prompt": "rain", "top_n": 0},
+        {"prompt": "rain", "top_n": _V + 1},
+        {"prompt": "rain", "top_n": 2.5},
+        {"prompt": "rain", "top_n": True},
+        {"prompt": "rain", "top_n": float("nan")},
+    ):
+        with pytest.raises(serve.RequestError):
+            serve.parse_request(bad, _CFG, tok.stoi)
+
+
+def test_stream_completion_with_trace_matches_stream_and_generate_bit_for_bit(tok):
+    m, p = _model()
+    prompt = "Remember"
+    ids = tok.encode(prompt)
+    for kw in ({}, {"top_k": 5}, {"temperature": 0.3}, {"temperature": 1.6}, {"greedy": True}):
+        traced = list(serve.stream_completion_with_trace(m, p, tok, prompt, 7, make_rng(321), **kw))
+        traced_text = "".join(ch for ch, _ in traced)
+        plain_text = "".join(serve.stream_completion(m, p, tok, prompt, 7, make_rng(321), **kw))
+        gen_kw = {
+            "greedy_decode": kw.get("greedy", False),
+            "temperature": kw.get("temperature", 0.8),
+            "top_k": kw.get("top_k"),
+        }
+        direct = tok.decode(gen.generate(m, p, KVCache(m.cfg, 1), ids, 7, make_rng(321), **gen_kw))
+        assert traced_text == plain_text == direct, kw
+
+
+def test_trace_math_invariants_top_k_greedy_and_low_rank_inclusion(tok):
+    m, p = _model()
+    prompt = "rain"
+    # Top-k=3 while requesting top_n=6 should show 3 kept + 3 cut candidates
+    events = list(
+        serve.stream_completion_with_trace(
+            m, p, tok, prompt, 5, make_rng(42), temperature=0.8, top_k=3, top_n=6
+        )
+    )
+    assert len(events) == 5
+    for idx, (ch, tr) in enumerate(events):
+        assert tr["step"] == idx + 1 and tr["total_steps"] == 5
+        assert tr["context_len"] == len(prompt) + idx and tr["context_max"] == _CFG.T
+        assert tr["mode"] == "sample"
+        cands = tr["candidates"]
+        chosen_rows = [c for c in cands if c["chosen"]]
+        assert len(chosen_rows) == 1 and chosen_rows[0]["char"] == ch
+        assert chosen_rows[0]["id"] == tr["chosen_id"]
+        assert chosen_rows[0]["kept"] is True
+        # Top-3 kept, ranks 4..6 zeroed out by top-k
+        assert [c["kept"] for c in cands[:3]] == [True, True, True]
+        assert [c["kept"] for c in cands[3:6]] == [False, False, False]
+        assert all(c["prob"] == 0.0 for c in cands[3:6])
+        assert tr["other_prob"] == pytest.approx(0.0, abs=1e-12)
+        total_prob = sum(c["prob"] for c in cands) + tr["other_prob"]
+        assert total_prob == pytest.approx(1.0, abs=1e-12)
+        assert len(cands) + tr["other_count"] == _V
+        assert 0.0 <= tr["entropy_bits"] <= tr["max_entropy_bits"] + 1e-12
+        assert 1.0 <= tr["effective_choices"] <= _V + 1e-9
+
+    # Greedy mode picks rank #1 and reports raw model probabilities
+    greedy_events = list(
+        serve.stream_completion_with_trace(m, p, tok, prompt, 4, make_rng(42), greedy=True, top_n=5)
+    )
+    for ch, tr in greedy_events:
+        assert tr["mode"] == "greedy" and tr["chosen_rank"] == 1
+        assert tr["chosen_prob"] == pytest.approx(tr["chosen_raw_prob"], abs=1e-12)
+        assert all(c["kept"] for c in tr["candidates"])
+        assert sum(c["prob"] for c in tr["candidates"]) + tr["other_prob"] == pytest.approx(1.0, abs=1e-12)
+
+    # Low-rank chosen character outside top_n is still appended and probabilities still sum to 1
+    logits = np.linspace(0.0, 1.0, _V, dtype=np.float64)[None, :]
+    low_id = 0  # lowest logit -> rank V
+    tr_low = serve.build_step_trace(
+        logits, low_id, tok,
+        step=1, total_steps=1, context_len=4, context_max=_CFG.T,
+        temperature=1.0, top_k=None, greedy=False, top_n=3,
+    )
+    assert tr_low["chosen_rank"] == _V
+    assert len(tr_low["candidates"]) == 4  # top 3 + appended chosen char
+    assert tr_low["candidates"][-1]["id"] == low_id and tr_low["candidates"][-1]["chosen"] is True
+    assert len(tr_low["candidates"]) + tr_low["other_count"] == _V
+    assert sum(c["prob"] for c in tr_low["candidates"]) + tr_low["other_prob"] == pytest.approx(1.0, abs=1e-12)
+
+
+def test_http_generate_with_trace_streams_start_trace_and_matches_untraced(server):
+    url, _ = server
+    plain = _lines(_post(url, {"prompt": "Remember", "max_new": 6, "seed": 19, "top_k": 5}))
+    traced = _lines(_post(url, {"prompt": "Remember", "max_new": 6, "seed": 19, "top_k": 5, "trace": True, "top_n": 6}))
+
+    # Backward compatibility: untraced stream has neither start nor trace keys
+    assert all("start" not in m and "trace" not in m for m in plain)
+
+    # Traced stream begins with start metadata, streams per-token trace, ends with done
+    assert traced[0]["start"] is True and traced[0]["used_prompt"] == "Remember" and traced[0]["seed"] == 19
+    tok_msgs = [m for m in traced if "token" in m]
+    assert len(tok_msgs) == 6
+    assert [m["token"] for m in tok_msgs] == [m["token"] for m in plain if "token" in m]
+    for idx, m in enumerate(tok_msgs):
+        tr = m["trace"]
+        assert tr["step"] == idx + 1 and tr["total_steps"] == 6
+        assert any(c["chosen"] and c["char"] == m["token"] for c in tr["candidates"])
+    assert traced[-1]["done"] is True and traced[-1]["tokens"] == 6 and traced[-1]["seed"] == 19
+
+
+def test_http_index_page_includes_slow_reasoning_demo_controls(server):
+    url, _ = server
+    body = urllib.request.urlopen(url + "/", timeout=10).read().decode()
+    assert 'id="demo_mode"' in body and 'id="inspector"' in body and 'id="step_ms"' in body
+    assert 'id="autoplay"' in body and 'id="btn_replay"' in body and 'value="2000"' in body
